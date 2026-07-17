@@ -12,7 +12,10 @@ socketio = SocketIO(app, cors_allowed_origins="*")
 #cors_allowed_origins="*" allows connestions from local clients
 
 connected_players = {}
-votes = {}
+votes = {} #Stores individual votes. Format: {voter_name: target_name}
+anonymous_voting = True
+no_kill_first_night = True
+continue_after_neutral_win = True
 
 game_timer = None
 timer_seconds = 0
@@ -34,8 +37,8 @@ def start_phase_timer(duration_seconds, callback_func):
             #Broadcast time in case players lose the track of it
             if timer_seconds in [30, 10, 5]:
                 socketio.emit('system_message', f"Time remaining: {timer_seconds} seconds!")
-        #Timer finished naturally, execute target phase 
-        callback_func()
+        #Timer finished naturally, execute target phase safely inside socket background worker
+        socketio.start_background_task(callback_func)
 
     game_timer = threading.Thread(target=countdown, daemon=True)
     game_timer.start()
@@ -75,6 +78,18 @@ def handle_chat(data):
     sender = connected_players.get(sid, "Unknown")
     message = data.get('message', '')
 
+    if gamelogic.session.phase == "Reveal":
+        emit('system_message', "Chat is locked during the player reveal.")
+        return
+
+    if sender in gamelogic.session.players:
+        player_obj = gamelogic.session.players[sender]
+        
+        #Dead players can chat, but their messages are locked exclusively to the afterlife room
+        if not player_obj.alive:
+            emit('receive_chat', {'sender': f"[DEAD CHAT] {sender}", 'message': message}, room="dead_players")
+            return
+
     if gamelogic.session.phase == "Night":
         if sender in gamelogic.session.players:
             player_obj = gamelogic.session.players[sender]
@@ -93,7 +108,7 @@ def handle_start_game():
         emit('system_message', "Need at least 3 players to start the session!")
         return
 
-    #Pool of dynamic roles distributed across players
+    #placeholder, will be removed after role_pool.py is ready
     available_roles = [Kingpin(), Doctor(), Bodyguard(), Detective(10), Villager(), Scavenger()]
     random.shuffle(available_roles)
 
@@ -116,7 +131,7 @@ def handle_start_game():
 @socketio.on('submit_day_vote')
 def handle_day_vote(data):
     voter_name = connected_players.get(request.sid)
-    target_name =data.get('target')
+    target_name = data.get('target')
 
     if gamelogic.session.phase != "Day":
         emit('system_message', "You can vote only in the day!")
@@ -129,14 +144,31 @@ def handle_day_vote(data):
     if not gamelogic.session.players[voter_name].alive:
         emit('system_message', "Dead players cannot vote.")
         return
+        
+    #Check if the player wants to abstain
+    if target_name and target_name.lower() == "abstain":
+        votes[voter_name] = "Abstain"
+        emit('system_message', "You chose to abstain from voting today.")
+        if anonymous_voting:
+            socketio.emit('system_message', f"[VOTE] {voter_name} has voted", broadcast=True)
+        else:
+            socketio.emit('system_message', f"[VOTE] {voter_name} has chosen to abstain!", broadcast=True)
+        return
+
     if target_name not in gamelogic.session.players or not gamelogic.session.players[target_name].alive:
         emit('system_message', "Invalid target.")
         return
     
-    vote_weight = gamelogic.session.players[voter_name].role.vote_value
-    votes[target_name] = votes.get(target_name, 0) + vote_weight
+    #Save who voted for whom
+    votes[voter_name] = target_name
 
     emit('system_message', f"You voted for {target_name} to be eliminated.")
+    
+    #Route real-time notification alerts depending on your anonymity toggle setting
+    if anonymous_voting:
+        socketio.emit('system_message', "[VOTE] An anonymous vote has been cast!", broadcast=True)
+    else:
+        socketio.emit('system_message', f"[VOTE] {voter_name} has cast a vote for {target_name}!", broadcast=True)
 
 @socketio.on('submit_night_action')
 def handle_night_action(data):
@@ -179,6 +211,23 @@ def handle_night_action(data):
 def auto_resolve_night():
     global votes, day_sub_phase
     votes = {} #Clean vote data for the next morning
+
+    #First night no elimination condition
+    if no_kill_first_night and gamelogic.session.night_count == 1:
+        if hasattr(gamelogic.session, 'mafia_target'):
+            gamelogic.session.mafia_target = None
+            
+        actors_to_block = []
+        for actor_name in gamelogic.session.night_choices.keys():
+            if actor_name in gamelogic.session.players:
+                p_role = gamelogic.session.players[actor_name].role
+                #Disable Mafia team actions and generic individual killing factions
+                if p_role.team == "Mafia" or "killer" in p_role.name.lower() or "serial" in p_role.name.lower():
+                    actors_to_block.append(actor_name)
+                    
+        for actor in actors_to_block:
+            del gamelogic.session.night_choices[actor]
+
     winner = gamelogic.process_night_resolution()
     
     socketio.emit('system_message', "Morning breaks! Resolving nightly events...", broadcast=True)
@@ -190,21 +239,42 @@ def auto_resolve_night():
     for name, player in gamelogic.session.players.items():
         if not player.alive:
             socketio.emit('game_over_notification', f"You have been eliminated!", room=name)
-            if player.role.team == "Mafia":
-                for sid, username in connected_players.items():
-                    if username == name:
+            for sid, username in connected_players.items():
+                if username == name:
+                    join_room("dead_players", sid=sid) #Route dead player to afterlife chat
+                    if player.role.team == "Mafia":
                         leave_room("mafia_team", sid=sid)
 
     if winner:
-        socketio.emit('system_message', f"GAME OVER! Winner team: {winner}!", broadcast=True)
+        #Explicitly restrict continuation to Jester and Executioner wins only
+        if continue_after_neutral_win and winner.lower() in ["jester", "executioner"]:
+            socketio.emit('system_message', f"[NOTICE] {winner} has met their victory condition and won! The game will continue for the remaining factions.", broadcast=True)
+            gamelogic.session.phase = "Day" 
+            
+            raw_seconds = gamelogic.alive_players * 12
+            total_day_time = int(math.ceil(raw_seconds / 10.0)) * 10
+            
+            voting_duration = 20
+            discussion_duration = max(10, total_day_time - voting_duration)
+            
+            day_sub_phase = "Discussion"
+            socketio.emit(
+                'system_message', 
+                f"It is now day. Remaining Alive: {gamelogic.alive_players} players.\n"
+                f"Discussion Time: {discussion_duration} seconds. (Voting is LOCKED).", 
+                broadcast=True
+            )
+            start_phase_timer(discussion_duration, transition_to_voting)
+        else:
+            socketio.emit('system_message', f"GAME OVER! Winner team: {winner}!", broadcast=True)
     else:
         #Shift state forward into Day phase
         gamelogic.session.phase = "Day" 
         
-        raw_seconds = gamelogic.alive_players * 12 #time dependent on qtty of alive players
+        raw_seconds = gamelogic.alive_players * 12
         total_day_time = int(math.ceil(raw_seconds / 10.0)) * 10
         
-        voting_duration = 20 #seconds
+        voting_duration = 20
         discussion_duration = max(10, total_day_time - voting_duration)
         
         day_sub_phase = "Discussion"
@@ -223,7 +293,7 @@ def transition_to_voting():
     socketio.emit(
         'system_message', 
         f"\nDiscussion Time over! Voting Time: 20 seconds is now OPEN.\n"
-        f"Cast your execution choices using: /vote Name", 
+        f"Cast your execution choices using: /vote Name (or use '/vote abstain')", 
         broadcast=True
     )
     start_phase_timer(20, auto_resolve_day)
@@ -231,14 +301,46 @@ def transition_to_voting():
 def auto_resolve_day():
     global votes, day_sub_phase
     day_sub_phase = "None"
+    gamelogic.session.phase = "Reveal"
     socketio.emit('system_message', "Day finished. Counting final execution votes...", broadcast=True)
 
+    #count the actual weights of the votes that were cast
+    tallied_weights = {}
+    explicit_abstains = []
+    afk_abstained_players = []
+
+    for name, player in gamelogic.session.players.items():
+        if player.alive:
+            if name in votes:
+                target = votes[name]
+                if target == "Abstain":
+                    explicit_abstains.append(name)
+                else:
+                    vote_weight = player.role.vote_value
+                    tallied_weights[target] = tallied_weights.get(target, 0) + vote_weight
+            else:
+                afk_abstained_players.append(name)
+
+    #Output who voted for whom and who abstained
+    socketio.emit('system_message', "\n=== VOTING RESULTS BREAKDOWN ===", broadcast=True)
     if not votes:
-        socketio.emit('system_message', "No votes were cast today. Nobody was executed.", broadcast=True)
+        socketio.emit('system_message', "No votes were cast by any player today.", broadcast=True)
+    else:
+        for voter, target in votes.items():
+            socketio.emit('system_message', f"- {voter} voted for: {target}", broadcast=True)
+            
+    if explicit_abstains:
+        socketio.emit('system_message', f"- Voted to Abstain: {', '.join(explicit_abstains)}", broadcast=True)
+    if afk_abstained_players:
+        socketio.emit('system_message', f"- Did not vote (Timer expired): {', '.join(afk_abstained_players)}", broadcast=True)
+    socketio.emit('system_message', "================================\n", broadcast=True)
+
+    if not tallied_weights:
+        socketio.emit('system_message', "[REVEAL] No elimination votes were cast today. Nobody was executed.\nYou have 10 seconds to think before night falls.", broadcast=True)
     else:
         #Find the player with the highest total vote weight
-        highest_voted = max(votes, key=votes.get)
-        max_votes = votes[highest_voted]
+        highest_voted = max(tallied_weights, key=tallied_weights.get)
+        max_votes = tallied_weights[highest_voted]
 
         #Enforce consensus logic (Must have received a collective weight greater than 1 to execute)
         if max_votes > 1:
@@ -246,15 +348,19 @@ def auto_resolve_day():
             player.alive = False
             gamelogic.kill_player(player.name, player.role.name)
 
-            socketio.emit('system_message', f"[VOTE] By majority, {highest_voted} was executed! Their role was {player.role.name}.", broadcast=True)
+            socketio.emit('system_message', f"[REVEAL] By majority decision with {max_votes} total vote weight, {highest_voted} was executed! Their role was {player.role.name}.\nYou have 10 seconds to think before night falls.", broadcast=True)
             
-            if player.role.team == "Mafia":
-                for sid, username in connected_players.items():
-                    if username == highest_voted:
+            for sid, username in connected_players.items():
+                if username == highest_voted:
+                    join_room("dead_players", sid=sid) #Route day lynched player to afterlife chat
+                    if player.role.team == "Mafia":
                         leave_room("mafia_team", sid=sid)
         else:
-            socketio.emit('system_message', "Voting tied or insufficient numbers. Nobody was executed.", broadcast=True)
+            socketio.emit('system_message', "[REVEAL] Voting tied or insufficient numbers. Nobody was executed.\nYou have 10 seconds to think before night falls.", broadcast=True)
 
+    start_phase_timer(10, transition_to_night)
+
+def transition_to_night():
     winner = gamelogic.check_win_conditions()
     if winner:
         socketio.emit('system_message', f"GAME OVER! Winner Faction: {winner}!", broadcast=True)

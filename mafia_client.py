@@ -48,9 +48,7 @@ def send_messages():
                 sio.emit('send_chat', {'message': msg})
 
 if __name__ == '__main__':
-    #REPLACE 'YOUR_LAPTOP_IP_ADDRESS' below with your actual local IPv4 network address
-    #sio.connect('http://YOUR_LAPTOP_IP_ADDRESS:5000')
-
+    
     threading.Thread(target=send_messages, daemon=True).start()
 
     sio.wait()
