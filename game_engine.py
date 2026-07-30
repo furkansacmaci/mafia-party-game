@@ -47,6 +47,11 @@ class GameSession:
             if attacked_name not in self.players or not self.players[attacked_name].alive:
                 continue
 
+            victim_role = self.player[attacked_name].role.name
+            if victim_role in ["Kingpin", "Serial Killer", "Werewolf"]:
+                self.latest_night_story.append(f"[LOG] {attacked_name} was too strong to kill!")
+                continue
+
             #Find every player who launched an attack against specific victim tonight
             attackers_of_this_victim = [
                 attacker for attacker, victim in self.night_data['attacked'] 

@@ -30,17 +30,17 @@ def send_messages():
             if msg.startswith("/start"):
                 sio.emit('start_game')
             elif msg.startswith("/vote"):
-                # Use: /vote PlayerName
+                #/vote PlayerName
                 parts = msg.split(" ")
                 if len(parts) > 1:
                     sio.emit('submit_day_vote', {'target': parts[1]})
             elif msg.startswith("/target"):
-                # Use: /target PlayerName
+                #/target PlayerName
                 parts = msg.split(" ")
                 if len(parts) > 1:
                     sio.emit('submit_night_action', {'target': parts[1]})
             elif msg.startswith("/scavenge"):
-                # Use: /scavenge RobPlayerName StolenPowerTargetPlayerName
+                #/scavenge RobPlayerName StolenPowerTargetPlayerName
                 parts = msg.split(" ")
                 if len(parts) > 2:
                     sio.emit('submit_night_action', {'target': parts[1], 'stolen_target': parts[2]})

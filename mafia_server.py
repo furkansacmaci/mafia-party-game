@@ -13,6 +13,7 @@ socketio = SocketIO(app, cors_allowed_origins="*")
 
 connected_players = {}
 votes = {} #Stores individual votes. Format: {voter_name: target_name}
+game_winners = [] #Keeps track of all factions/roles that won throughout the match
 anonymous_voting = True
 no_kill_first_night = True
 continue_after_neutral_win = True
@@ -104,9 +105,13 @@ def handle_chat(data):
 @socketio.on('start_game')
 def handle_start_game():
     """Triggered by game room operator to distribute random roles and start Day 1."""
+    global game_winners
     if len(connected_players) < 3:
         emit('system_message', "Need at least 3 players to start the session!")
         return
+
+    #Clear previous match winner memory on startup
+    game_winners = []
 
     #placeholder, will be removed after role_pool.py is ready
     available_roles = [Kingpin(), Doctor(), Bodyguard(), Detective(10), Villager(), Scavenger()]
@@ -126,7 +131,9 @@ def handle_start_game():
     gamelogic.session.phase = "Night"
     emit('system_message', "The game has started! It is now Phase: NIGHT 1. You have 60 seconds to lock in choices.", broadcast=True)
     
-    start_phase_timer(60, auto_resolve_night)
+    #Max 90 seconds for night phase
+    night_duration = min(60, 90)
+    start_phase_timer(night_duration, auto_resolve_night)
 
 @socketio.on('submit_day_vote')
 def handle_day_vote(data):
@@ -209,7 +216,7 @@ def handle_night_action(data):
             emit('system_message', f"Action choice on {target_name} failed or was blocked.")
 
 def auto_resolve_night():
-    global votes, day_sub_phase
+    global votes, day_sub_phase, game_winners
     votes = {} #Clean vote data for the next morning
 
     #First night no elimination condition
@@ -248,6 +255,9 @@ def auto_resolve_night():
     if winner:
         #Explicitly restrict continuation to Jester and Executioner wins only
         if continue_after_neutral_win and winner.lower() in ["jester", "executioner"]:
+            if winner not in game_winners:
+                game_winners.append(winner)
+
             socketio.emit('system_message', f"[NOTICE] {winner} has met their victory condition and won! The game will continue for the remaining factions.", broadcast=True)
             gamelogic.session.phase = "Day" 
             
@@ -255,7 +265,8 @@ def auto_resolve_night():
             total_day_time = int(math.ceil(raw_seconds / 10.0)) * 10
             
             voting_duration = 20
-            discussion_duration = max(10, total_day_time - voting_duration)
+            #Max 120 seconds for discussion phase
+            discussion_duration = min(max(10, total_day_time - voting_duration), 120)
             
             day_sub_phase = "Discussion"
             socketio.emit(
@@ -266,7 +277,10 @@ def auto_resolve_night():
             )
             start_phase_timer(discussion_duration, transition_to_voting)
         else:
-            socketio.emit('system_message', f"GAME OVER! Winner team: {winner}!", broadcast=True)
+            if winner not in game_winners:
+                game_winners.append(winner)
+            unique_winners = ", ".join(game_winners)
+            socketio.emit('system_message', f"GAME OVER! Winner Factions: {unique_winners}!", broadcast=True)
     else:
         #Shift state forward into Day phase
         gamelogic.session.phase = "Day" 
@@ -275,7 +289,8 @@ def auto_resolve_night():
         total_day_time = int(math.ceil(raw_seconds / 10.0)) * 10
         
         voting_duration = 20
-        discussion_duration = max(10, total_day_time - voting_duration)
+        #Max 120 seconds for discussion phase
+        discussion_duration = min(max(10, total_day_time - voting_duration), 120)
         
         day_sub_phase = "Discussion"
         socketio.emit(
@@ -361,15 +376,35 @@ def auto_resolve_day():
     start_phase_timer(10, transition_to_night)
 
 def transition_to_night():
+    global game_winners
     winner = gamelogic.check_win_conditions()
     if winner:
-        socketio.emit('system_message', f"GAME OVER! Winner Faction: {winner}!", broadcast=True)
+        #Explicitly restrict continuation to Jester and Executioner wins only
+        if continue_after_neutral_win and winner.lower() in ["jester", "executioner"]:
+            if winner not in game_winners:
+                game_winners.append(winner)
+
+            socketio.emit('system_message', f"[NOTICE] {winner} has met their victory condition and won! The game will continue for the remaining factions.", broadcast=True)
+            #Shift phase cycle state back to night
+            gamelogic.session.phase = "Night" 
+            socketio.emit('system_message', f"Night falls... It is now getting dangerous {gamelogic.session.night_count}. Submit your role actions.", broadcast=True)
+            
+            # Enforce max 90 seconds for Night phase duration
+            night_duration = min(60, 90)
+            start_phase_timer(night_duration, auto_resolve_night)
+        else:
+            if winner not in game_winners:
+                game_winners.append(winner)
+            unique_winners = ", ".join(game_winners)
+            socketio.emit('system_message', f"GAME OVER! Winner Factions: {unique_winners}!", broadcast=True)
     else:
         #Shift phase cycle state back to night
         gamelogic.session.phase = "Night" 
         socketio.emit('system_message', f"Night falls... It is now getting dangerous {gamelogic.session.night_count}. Submit your role actions.", broadcast=True)
         
-        start_phase_timer(60, auto_resolve_night)
+        # Enforce max 90 seconds for Night phase duration
+        night_duration = min(60, 90)
+        start_phase_timer(night_duration, auto_resolve_night)
 
 if __name__ == '__main__':
     socketio.run(app, host='0.0.0.0', port=5000, debug=True)
