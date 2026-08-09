@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Black Birds</title>
+    <!-- Include Socket.IO client library -->
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <style>
+        /* Modern Dark Theme Base Styles */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        body {
+            background-color: #121212;
+            color: #e0e0e0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 900px;
+            background-color: #1e1e1e;
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+        }
+
+        h1, h2 {
+            text-align: center;
+            margin-bottom: 20px;
+            color: #ff4757;
+            letter-spacing: 1.5px;
+        }
+
+        .header-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+
+        .header-bar h2 {
+            margin-bottom: 0;
+            font-size: 20px;
+        }
+
+        /* Form Controls */
+        .form-group {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        input[type="text"] {
+            padding: 12px 16px;
+            border-radius: 6px;
+            border: 1px solid #333;
+            background-color: #2a2a2a;
+            color: #fff;
+            font-size: 16px;
+            outline: none;
+        }
+
+        input[type="text"]:focus {
+            border-color: #ff4757;
+        }
+
+        .btn-group {
+            display: flex;
+            gap: 12px;
+        }
+
+        .action-controls {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+
+        button {
+            padding: 12px 20px;
+            border: none;
+            border-radius: 6px;
+            background-color: #ff4757;
+            color: #fff;
+            font-weight: bold;
+            font-size: 16px;
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+            flex: 1;
+        }
+
+        button:hover {
+            background-color: #ff6b81;
+        }
+
+        .btn-danger {
+            background-color: #e74c3c;
+            flex: 0 0 auto;
+            padding: 8px 16px;
+            font-size: 14px;
+        }
+
+        .btn-danger:hover {
+            background-color: #c0392b;
+        }
+
+        /* Ready & Replay Button Styling */
+        #ready-btn {
+            background-color: #2ed573;
+        }
+
+        #ready-btn:hover {
+            background-color: #26af5f;
+        }
+
+        #ready-btn.ready-active {
+            background-color: #ffa502;
+        }
+
+        #replay-btn {
+            background-color: #3742fa;
+        }
+
+        #replay-btn:hover {
+            background-color: #5352ed;
+        }
+
+        /* Tree & Nest Grid Display (16 Max Slots) */
+        #nests-container {
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 16px;
+            margin-bottom: 20px;
+            background-color: #2a2a2a;
+            padding: 16px;
+            border-radius: 8px;
+            min-height: 280px;
+        }
+
+        .player-node {
+            background-color: #1e1e1e;
+            border: 2px dashed #444;
+            border-radius: 8px;
+            padding: 10px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 90px;
+        }
+
+        .player-node:not(.empty-nest) {
+            border-style: solid;
+            border-color: #ff4757;
+        }
+
+        .player-node.eliminated {
+            opacity: 0.5;
+            border-color: #555;
+        }
+
+        .nest-slot {
+            width: 48px;
+            height: 48px;
+            position: relative;
+            margin-bottom: 8px;
+        }
+
+        .egg-sprite {
+            width: 100%;
+            height: 100%;
+            background-color: #f1f2f6;
+            border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+            box-shadow: inset -2px -2px 0px rgba(0,0,0,0.2);
+        }
+
+        .bird-sprite {
+            width: 100%;
+            height: 100%;
+            background-size: contain;
+            background-repeat: no-repeat;
+            background-position: center;
+        }
+
+        .player-name-tag {
+            font-size: 13px;
+            font-weight: bold;
+            color: #ddd;
+            text-align: center;
+            word-break: break-word;
+        }
+
+        /* Chat Console Display */
+        #chat-box {
+            height: 250px;
+            background-color: #0f0f0f;
+            border-radius: 8px;
+            padding: 12px;
+            overflow-y: auto;
+            margin-bottom: 12px;
+            border: 1px solid #222;
+        }
+
+        #chat-box p {
+            margin-bottom: 8px;
+            font-size: 14px;
+            line-height: 1.4;
+        }
+
+        .msg-system {
+            color: #eccc68;
+            font-style: italic;
+        }
+
+        .msg-role {
+            color: #70a1ff;
+            font-weight: bold;
+        }
+
+        .msg-line {
+            color: #ffffff;
+        }
+
+        #input-container {
+            display: flex;
+            gap: 10px;
+        }
+
+        #input-container input {
+            flex: 1;
+        }
+
+        #input-container button {
+            flex: 0 0 100px;
+        }
+
+        @media (max-width: 600px) {
+            #nests-container {
+                grid-template-columns: repeat(2, 1fr);
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>BLACK BIRDS</h1>
+
+        <!-- Lobby Entrance -->
+        <div id="join-section">
+            <div class="form-group">
+                <input type="text" id="username-input" placeholder="Enter your display name..." maxlength="20">
+                <input type="text" id="code-input" placeholder="Enter 8-character Room Code (Optional)..." maxlength="8">
+            </div>
+            <div class="btn-group">
+                <button id="host-btn">Host Room</button>
+                <button id="join-code-btn">Join Room</button>
+            </div>
+        </div>
+
+        <!-- Active Game Room -->
+        <div id="game-section" style="display: none;">
+            <div class="header-bar">
+                <h2 id="room-display">BLACK BIRDS ROOM CODE: </h2>
+                <button id="exit-btn" class="btn-danger">Exit Room</button>
+            </div>
+            
+            <div class="action-controls">
+                <button id="ready-btn">Ready</button>
+                <button id="replay-btn" style="display: none;">Play Again</button>
+            </div>
+
+            <!-- Tree & Nest Visual Container -->
+            <div id="nests-container"></div>
+
+            <!-- Main Chat Console Window -->
+            <div id="chat-box"></div>
+
+            <!-- Command & Chat Input Bar -->
+            <div id="input-container">
+                <input type="text" id="msg-input" placeholder="Type a message or command (/vote, /target, /reveal)...">
+                <button id="send-btn">Send</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Include JavaScript application logic -->
+    <script src="/static/app.js"></script>
+</body>
+</html>

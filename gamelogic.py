@@ -1,279 +1,253 @@
 from game_engine import GameSession
 
-active_game = True
-total_time = 1
+#Changed to class so different game session do not collide
+class GameRoom:
 
-connected_player = {}
+	def __init__(self):
+		self.session = GameSession()
 
-alive_players = 0
-alive_mafia = 0
-alive_villager = 0
-alive_cult = 0
-alive_jester = 0
-alive_executioner = 0
+		self.active_game = True
 
-night = 0
-day = 0
+		self.alive_players = 0
+		self.alive_blackbirds = 0
+		self.alive_flock = 0
+		self.alive_mindflock = 0
+		self.alive_jester = 0
+		self.alive_executioner = 0
 
-#Create the master game session instance to link operations
-session = GameSession()
+		self.night = 0
+		self.day = 0
+		self.total_time = 1
 
-def initialize_lobby_roles():
-	"""Sets up role assignments for the current connected player list."""
-	global alive_players, alive_mafia, alive_villager, alive_cult
-	
-	#Dynamically scan players from the session map to establish structural globals
-	alive_players = len(session.players)
-	alive_mafia = sum(1 for p in session.players.values() if p.role.team == "Mafia")
-	alive_villager = sum(1 for p in session.players.values() if p.role.team == "Villager")
-	alive_cult = sum(1 for p in session.players.values() if p.role.team == "Neutral" and p.role.name in ["Cult Leader", "Converted"])
+		self.votes = {}  #{voter_name: target_name}
+		self.day_sub_phase = "None"
+		self.game_winners = []
 
+	def initialize_lobby_roles(self):
+		"""Sets up role-count tracking for the current connected player list."""
+		self.alive_players = len(self.session.players)
+		self.alive_blackbirds = sum(1 for p in self.session.players.values() if p.role.team == "Black Birds")
+		self.alive_flock = sum(1 for p in self.session.players.values() if p.role.team == "The Flock")
+		self.alive_mindflock = sum(1 for p in self.session.players.values() if p.role.team == "The Mindflock")
+		self.alive_jester = sum(1 for p in self.session.players.values() if p.role.name == "Parrot")
+		self.alive_executioner = sum(1 for p in self.session.players.values() if p.role.name == "Seagull")
 
-#Night role processes
-def process_night_resolution():
-	"""Drives the loop iteration update cycle state forward manually with complete prioritizations."""
-	global total_time, night
-	
-	night += 1
-	
-	if not hasattr(session, 'scavenger_blocked_next_night'):
-		session.scavenger_blocked_next_night = set()
-	
-	#Set up dynamic single-night lists inside the game loop memory if missing
-	for array_key in ['healed', 'blackmailed', 'doused', 'converted', 'cleaned']:
-		if array_key not in session.night_data:
-			session.night_data[array_key] = []
-			
-	if 'guarded' not in session.night_data:
-		session.night_data['guarded'] = {}
-	if 'linked' not in session.night_data:
-		session.night_data['linked'] = {}
+	def process_night_resolution(self):
+		self.night += 1
+		session = self.session
 
-	#Erase actions of anyone who was target locked by a Scavenger last night
-	for blocked_actor in list(session.scavenger_blocked_next_night):
-		if blocked_actor in session.night_choices:
-			del session.night_choices[blocked_actor]
-	
-	#Reset next night block tracker accumulator
-	next_night_blocks = set()
-	
-	protected_targets = set()
-	queued_kills = set()
-	
-	#Precise Mafia family tracking to avoid overlapping fallback actions
-	kingpin_or_crook_alive = any(p.alive and p.role.name in ["Kingpin", "Crook"] for p in session.players.values())
-	janitor_alive = any(p.alive and p.role.name == "Janitor" for p in session.players.values())
-	scout_alive = any(p.alive and p.role.name == "Scout" for p in session.players.values())
-	mafia_actives_alive = any(p.alive and p.role.name in ["Kingpin", "Crook", "Janitor", "Scout"] for p in session.players.values())
+		if not hasattr(session, 'scavenger_blocked_next_night'):
+			session.scavenger_blocked_next_night = set()
 
-	#Companion
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Companion":
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.night_choices:
-				session.night_choices[target_name]['target'] = actor_name
-			actor_obj.role.execute_night_action(session, actor_obj, session.players.get(target_name))
+		for array_key in ['healed', 'blackmailed', 'doused', 'converted', 'cleaned', 'attacked']:
+			if array_key not in session.night_data:
+				session.night_data[array_key] = []
 
-	#Scavenger steals and blocks
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Scavenger":
-			stolen_target = choice_data.get('stolen_target')
-			if stolen_target:
-				next_night_blocks.add(stolen_target)
-			#Runs structural code to alter targets for the next night
-			target_obj = session.players.get(choice_data.get('target'))
-			if target_obj:
-				actor_obj.role.execute_night_action(session, actor_obj, target_obj)
+		if 'guarded' not in session.night_data:
+			session.night_data['guarded'] = {}
+		if 'linked' not in session.night_data:
+			session.night_data['linked'] = {}
 
-	#Executioner, Lawyer
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name in ["Executioner", "Lawyer"]:
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+		#Erase actions of anyone target-locked by a Sparrow (Scavenger) last night
+		for blocked_actor in list(session.scavenger_blocked_next_night):
+			if blocked_actor in session.night_choices:
+				del session.night_choices[blocked_actor]
 
-	#Pillager Transformation (Night 3 Specific)
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Pillager" and night == 3:
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				#Mutates class type dynamically
-				actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+		next_night_blocks = set()
 
-	#Doctor, Bodyguard
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name in ["Doctor", "Bodyguard"]:
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				success = actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
-				if success:
-					protected_targets.add(target_name)
+		turkey_or_pigeon_alive = any(p.alive and p.role.name in ["Turkey", "Pigeon"] for p in session.players.values())
+		vulture_alive = any(p.alive and p.role.name == "Vulture" for p in session.players.values())
+		hawk_alive = any(p.alive and p.role.name == "Hawk" for p in session.players.values())
+		blackbird_actives_alive = any(p.alive and p.role.name in ["Turkey", "Pigeon", "Vulture", "Hawk"] for p in session.players.values())
 
-	#Blackmailer silencing
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Blackmailer":
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				#Only silence if there are other living active members to carry out standard operations
-				if any(p.alive and p.role.name in ["Kingpin", "Crook", "Janitor", "Scout"] for p in session.players.values() if p.name != actor_name):
+		#Lovebird (Companion)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Lovebird":
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.night_choices:
+					session.night_choices[target_name]['target'] = actor_name
+				actor_obj.role.execute_night_action(session, actor_obj, session.players.get(target_name))
+
+		#Sparrow (Scavenger)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Sparrow":
+				stolen_target = choice_data.get('stolen_target')
+				if stolen_target:
+					next_night_blocks.add(stolen_target)
+				target_obj = session.players.get(choice_data.get('target'))
+				if target_obj:
+					actor_obj.role.execute_night_action(session, actor_obj, target_obj)
+
+		#Seagull (Executioner) & Leagle (Lawyer)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name in ["Seagull", "Leagle"]:
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
 					actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
 
-	#Arsonist
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Arsonist":
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+		#Goose (Pillager) Transformation (Night 3 Specific)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Goose" and self.night == 3:
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
 
-	#Cult Leader
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Cult Leader":
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+		#Ducktor (Doctor) & Robin (Bodyguard) -- just record their choice here;
+		#GameSession.resolve_night() below is what actually applies the save.
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name in ["Ducktor", "Robin"]:
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
 
-	#Mafia team, Serial Killer, Werewolf
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive:
-			r_name = actor_obj.role.name
-			target_name = choice_data.get('target')
-			
-			if target_name and target_name in session.players:
-				#Kingpin
-				if r_name == "Kingpin":
-					if target_name not in protected_targets:
-						queued_kills.add(target_name)
-				#Crook (If Kingpin is dead)
-				elif r_name == "Crook" and not kingpin_or_crook_alive:
-					if target_name not in protected_targets:
-						queued_kills.add(target_name)
-				#Janitor (If Kingpin and Crook are dead)
-				elif r_name == "Janitor" and not kingpin_or_crook_alive:
-					if target_name not in protected_targets:
-						queued_kills.add(target_name)
-				#Scout (If Kingpin, Crook, and Janitor are dead)
-				elif r_name == "Scout" and not kingpin_or_crook_alive and not janitor_alive:
-					if target_name not in protected_targets:
-						queued_kills.add(target_name)
-				#Blackmailer (If all other active mafia are dead)
-				elif r_name == "Blackmailer" and not kingpin_or_crook_alive and not janitor_alive and not scout_alive:
-					if target_name not in protected_targets:
-						queued_kills.add(target_name)
-				#Serial Killer 
-				elif r_name == "Serial Killer":
-					if target_name not in protected_targets:
-						queued_kills.add(target_name)
-				#Werewolf (Only attacks on even nights)
-				elif r_name == "Werewolf" and night % 2 == 0:
-					if target_name not in protected_targets:
-						queued_kills.add(target_name)
-					#Handle sequential werewolf loop tracking mechanics
-					player_list = list(session.players.keys())
-					start_index = player_list.index(target_name)
-					for offset in range(1, len(player_list)):
-						next_index = (start_index + offset) % len(player_list)
-						next_player = session.players[player_list[next_index]]
-						if next_player.alive and next_player.role.name != "Werewolf":
-							if next_player.name not in protected_targets:
-								queued_kills.add(next_player.name)
-							break
+		#Crow (Blackmailer)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Crow":
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					if any(p.alive and p.role.name in ["Turkey", "Pigeon", "Vulture", "Hawk"] for p in session.players.values() if p.name != actor_name):
+						actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
 
-	#Janitor (Only cleans targets that are dying tonight)
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Janitor" and kingpin_or_crook_alive:
-			target_name = choice_data.get('target')
-			if target_name in queued_kills:
-				actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+		#Phoenix (Arsonist)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Phoenix":
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
 
-	#Resolve simultaneous deaths at combat boundary closure
-	session.latest_night_story = []
-	for victim_name in queued_kills:
-		victim_obj = session.players.get(victim_name)
-		if victim_obj and victim_obj.alive:
-			victim_obj.alive = False
-			if victim_name in session.night_data['cleaned']:
-				session.latest_night_story.append(f"Someone was found dead this morning, but their identity was cleaned!")
-			else:
-				session.latest_night_story.append(f"{victim_name} was found dead this morning.")
+		#Peacock (Cult Leader)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Peacock":
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
 
-	#Detective
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Detective":
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				result_string = actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
-				actor_obj.role.last_check_result = result_string
+		#Queue into night_data['attacked'] so Doctor/Bodyguard protection and kill immunity are applied  by resolve_night()
 
-	#Sheriff
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Sherrif":
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				result_string = actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
-				actor_obj.role.last_check_result = f"Sheriff Radar: Target is {result_string}"
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive:
+				r_name = actor_obj.role.name
+				target_name = choice_data.get('target')
 
-	#Scout 
-	for actor_name, choice_data in list(session.night_choices.items()):
-		actor_obj = session.players.get(actor_name)
-		if actor_obj and actor_obj.alive and actor_obj.role.name == "Scout" and mafia_actives_alive:
-			target_name = choice_data.get('target')
-			if target_name and target_name in session.players:
-				result_string = actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
-				actor_obj.role.last_check_result = result_string
+				if target_name and target_name in session.players:
+					if r_name == "Turkey":
+						session.night_data['attacked'].append((actor_name, target_name))
+					elif r_name == "Pigeon" and not turkey_or_pigeon_alive:
+						session.night_data['attacked'].append((actor_name, target_name))
+					elif r_name == "Vulture" and not turkey_or_pigeon_alive:
+						session.night_data['attacked'].append((actor_name, target_name))
+					elif r_name == "Hawk" and not turkey_or_pigeon_alive and not vulture_alive:
+						session.night_data['attacked'].append((actor_name, target_name))
+					elif r_name == "Crow" and not turkey_or_pigeon_alive and not vulture_alive and not hawk_alive:
+						session.night_data['attacked'].append((actor_name, target_name))
+					elif r_name == "Pelican":
+						session.night_data['attacked'].append((actor_name, target_name))
+					elif r_name == "Birdwolf" and self.night % 2 == 0:
+						session.night_data['attacked'].append((actor_name, target_name))
+						player_list = list(session.players.keys())
+						start_index = player_list.index(target_name)
+						for offset in range(1, len(player_list)):
+							next_index = (start_index + offset) % len(player_list)
+							next_player = session.players[player_list[next_index]]
+							if next_player.alive and next_player.role.name != "Birdwolf":
+								session.night_data['attacked'].append((actor_name, next_player.name))
+								break
 
-	#Save fresh Scavenger blocks for the next night
-	session.scavenger_blocked_next_night = next_night_blocks
+		#Vulture (Janitor) cleaning -- can clean any player who was attacked tonight
+		attacked_names_tonight = set(victim for _, victim in session.night_data['attacked'])
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Vulture" and turkey_or_pigeon_alive:
+				target_name = choice_data.get('target')
+				if target_name in attacked_names_tonight:
+					actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
 
-	#Flush single-night structural action buffers
-	session.night_choices = {}
-	session.night_data['visitors'] = {}
+		#Owl (Detective)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Owl":
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					result_string = actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+					actor_obj.role.last_check_result = result_string
 
-	#Scan player dictionary to count who got eliminated tonight
-	for name, player in session.players.items():
-		if not player.alive:
-			kill_player(player.name, player.role.name)
-			
-	total_time += 1
-	return check_win_conditions()
+		#Blue Jay (Sheriff)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Blue Jay":
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					result_string = actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+					actor_obj.role.last_check_result = f"Blue Jay Inspection: Target is {result_string}"
 
-def check_win_conditions():
-	"""Evaluates if any faction has met their victory thresholds."""
-	global active_game, alive_players, alive_mafia, alive_villager, alive_cult, alive_jester, alive_executioner
-	
-	if alive_mafia == alive_players - alive_mafia:
-		active_game = False
-		print("Mafia won!")
-		return "Mafia"
-	if alive_villager == alive_players - (alive_jester + alive_executioner + alive_cult):
-		active_game = False
-		print("Villagers won!")
-		return "Villager"
-	if alive_cult == alive_players - (alive_mafia + alive_villager):
-		active_game = False
-		print("Cult won!")
-		return "Cult"
-	return None
+		#Hawk (Scout)
+		for actor_name, choice_data in list(session.night_choices.items()):
+			actor_obj = session.players.get(actor_name)
+			if actor_obj and actor_obj.alive and actor_obj.role.name == "Hawk" and blackbird_actives_alive:
+				target_name = choice_data.get('target')
+				if target_name and target_name in session.players:
+					result_string = actor_obj.role.execute_night_action(session, actor_obj, session.players[target_name])
+					actor_obj.role.last_check_result = result_string
 
-def kill_player(username, player_role):
-	global alive_players, alive_villager, alive_mafia, alive_cult
+		#resets night_data night_choices for the next round.
+		newly_dead = session.resolve_night()
 
-	alive_players -= 1
+		session.scavenger_blocked_next_night = next_night_blocks
+		session.night_data['visitors'] = {}
 
-	if player_role == "Villager":
-		alive_villager -= 1
-	elif player_role == "Mafia":
-		alive_mafia -= 1
-	elif player_role in ["Cult Leader", "Converted"]:
-		alive_cult -= 1
+		#Bug fix only keep count of players who died in THIS round.
+		for dead_name in newly_dead:
+			player = session.players[dead_name]
+			self.kill_player(player.name, player.role.name)
+
+		self.total_time += 1
+		return self.check_win_conditions()
+
+	def check_win_conditions(self):
+		"""Evaluates if any faction has met their victory thresholds."""
+		alive_pelican = sum(1 for p in self.session.players.values() if p.alive and p.role.name == "Pelican")
+		alive_birdwolf = sum(1 for p in self.session.players.values() if p.alive and p.role.name == "Birdwolf")
+		alive_phoenix = sum(1 for p in self.session.players.values() if p.alive and p.role.name == "Phoenix")
+
+		if alive_pelican > 0 and alive_pelican >= (self.alive_players - alive_pelican) and self.alive_blackbirds == 0 and alive_birdwolf == 0:
+			self.active_game = False
+			return "Pelican"
+		if alive_birdwolf > 0 and alive_birdwolf >= (self.alive_players - alive_birdwolf) and self.alive_blackbirds == 0 and alive_pelican == 0:
+			self.active_game = False
+			return "Birdwolf"
+		if alive_phoenix > 0 and alive_phoenix >= (self.alive_players - alive_phoenix) and self.alive_blackbirds == 0 and alive_pelican == 0 and alive_birdwolf == 0:
+			self.active_game = False
+			return "Phoenix"
+		if self.alive_blackbirds > 0 and self.alive_blackbirds >= (self.alive_players - self.alive_blackbirds):
+			self.active_game = False
+			return "Black Birds"
+		if self.alive_flock > 0 and self.alive_flock == (self.alive_players - (self.alive_jester + self.alive_executioner + self.alive_mindflock)):
+			self.active_game = False
+			return "The Flock"
+		if self.alive_mindflock > 0 and self.alive_mindflock == (self.alive_players - (self.alive_blackbirds + self.alive_flock)):
+			self.active_game = False
+			return "The Mindflock"
+		return None
+
+	def kill_player(self, username, player_role):
+		self.alive_players -= 1
+
+		if player_role in ["Dove", "Lovebird", "Chicken", "Ducktor", "Falcon", "Robin", "Owl", "Mockingbird", "Blue Jay"]:
+			self.alive_flock -= 1
+		elif player_role in ["Turkey", "Pigeon", "Vulture", "Hawk", "Crow"]:
+			self.alive_blackbirds -= 1
+		elif player_role == "Parrot":
+			self.alive_jester -= 1
+		elif player_role == "Seagull":
+			self.alive_executioner -= 1
+		elif player_role == "Peacock" or getattr(player_role, 'team', None) == "The Mindflock":
+			self.alive_mindflock -= 1

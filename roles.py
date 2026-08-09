@@ -7,57 +7,56 @@ class Role:
         self.can_vote = True
         self.vote_value = 1
         self.has_night_action = True
-        self.last_target = None #preventing back-to-back selections
+        self.last_target = None #Prevents back-to-back target selections
 
     def execute_night_action(self, game, actor, target, forced=False):
         '''Override this method in child classes for unique behaviors'''
         pass
 
 # ==========================================
-# VILLAGER TEAM ROLES
+# THE FLOCK (VILLAGE)
 # ==========================================
 
 class Villager(Role):
     def __init__(self):
-        super().__init__("Villager", "Villager")
+        super().__init__("Dove", "The Flock")
         self.has_night_action = False
 
 class Companion(Role):
     def __init__(self):
-        super().__init__("Companion", "Villager")
+        super().__init__("Lovebird", "The Flock")
 
     def execute_night_action(self, game, actor, target, **kwargs):
         """Creates a silent, one-sided link with the target player."""
         game.night_data['linked'][actor.name] = target.name
-        
-        print(f"[LOG] Companion ({actor.name}) silently linked to {target.name}")
+        print(f"[LOG] Lovebird ({actor.name}) silently linked to {target.name}")
         return True
     
 class Mercenary(Role):
     def __init__(self):
-        super().__init__("Mercenary", "Villager")
+        super().__init__("Chicken", "The Flock")
 
     def execute_night_action(self, game, actor, target):
         pass
 
 class Doctor(Role):
     def __init__(self):
-        super().__init__("Doctor", "Villager")
+        super().__init__("Ducktor", "The Flock")
 
     def execute_night_action(self, game, actor, target):
         #Prevent protecting revealed Mayor
-        if target.role.name == "Mayor" and getattr(target.role, 'is_revealed', False):
-            print(f"[ERROR] Doctor cannot protect a revealed Mayor!")
+        if target.role.name == "Falcon" and getattr(target.role, 'is_revealed', False):
+            print(f"[ERROR] Ducktor cannot protect a revealed Falcon!")
             return False
 
         game.night_data['healed'].append(target.name)
-        print(f"[LOG] Doctor protected {target.name}")
+        print(f"[LOG] Ducktor protected {target.name}")
         return True
 
 class Mayor(Role):
     def __init__(self):
-        #Starts off undercover as a basic Villager
-        super().__init__("Villager", "Villager")
+        # Starts off undercover as a basic Dove
+        super().__init__("Dove", "The Flock")
         self.has_night_action = False
         self.is_revealed = False
 
@@ -65,7 +64,7 @@ class Mayor(Role):
         """Call this function when the player decides to reveal their card during the day."""
         if not self.is_revealed:
             self.is_revealed = True
-            self.name = "Mayor"
+            self.name = "Falcon"
             
             if total_players < 10:
                 self.vote_value = 2
@@ -74,21 +73,20 @@ class Mayor(Role):
             else:
                 self.vote_value = 4
         
-            #Broadcast message back to the server engine to send to everyone
-            return f"[GAME] {player_name} has revealed their role as the Mayor!"
+            return f"[GAME] {player_name} has revealed their role as the Falcon!"
         return None
 
 class Bodyguard(Role):
     def __init__(self):
-        super().__init__("Bodyguard", "Villager")
+        super().__init__("Robin", "The Flock")
 
     def execute_night_action(self, game, actor, target, forced=False):
         if not forced:
             if target.name == self.last_target:
-                print(f"[ERROR] Bodyguard cannot protect same target two nights in a row.")
+                print(f"[ERROR] Robin cannot protect same target two nights in a row.")
                 return False
         else:
-            print(f"[LOG] Bodyguard was forced to target {target.name}. Back-to-back restriction bypassed!")
+            print(f"[LOG] Robin was forced to target {target.name}. Restriction bypassed!")
 
         game.night_data['guarded'][target.name] = actor.name
         self.last_target = target.name
@@ -96,7 +94,7 @@ class Bodyguard(Role):
     
 class Detective(Role):
     def __init__(self, total_players):
-        super().__init__("Detective", "Villager")
+        super().__init__("Owl", "The Flock")
         if total_players < 10:
             self.charges = 2
         elif total_players < 15:
@@ -108,66 +106,62 @@ class Detective(Role):
         if self.charges > 0:
             if not forced:
                 self.charges -= 1
-                #send private message to detective
-                return f"{target.name}'s role is {target.role.name}."
+                return f"{target.name}'s bird identity is {target.role.name}."
             else:
-                return f"{target.name}'s role is {target.role.name}."
+                return f"{target.name}'s bird identity is {target.role.name}."
         return "No investigations left."
 
 class Politician(Role):
     def __init__(self):
-        super().__init__("Politician", "Villager")
+        super().__init__("Mockingbird", "The Flock")
         self.has_night_action = False
 
-class Sherrif(Role):
+class Sheriff(Role):
     def __init__(self):
-        super().__init__("Sherrif", "Villager")
+        super().__init__("Blue Jay", "The Flock")
 
     def execute_night_action(self, game, actor, target):
-        if target.role.team == "Villager" or target.role.name == "Crook":
+        if target.role.team == "The Flock" or target.role.name == "Pigeon":
             return "Innocent"
         return "Suspicious"
 
 # ==========================================
-# MAFIA TEAM ROLES
+# BLACK BIRDS (MAFIA)
 # ==========================================
 
 class Pawn(Role):
     def __init__(self):
-        super().__init__("Pawn", "Mafia")
+        super().__init__("Pawn", "Black Birds")
         self.has_night_action = False
-
-        #Pawn can see the actions of mafia but cannot send chat or do anything for the night. Solely made for scavenger
 
 class Kingpin(Role):
     def __init__(self):
-        super().__init__("Kingpin", "Mafia")
+        super().__init__("Turkey", "Black Birds")
 
     def execute_night_action(self, game, actor, target):
         game.night_data['attacked'].append((actor.name, target.name))
-        print(f"[LOG] Kingpin order execution on {target.name}")
+        print(f"[LOG] Turkey ordered execution on {target.name}")
         return True
 
 class Crook(Role):
     def __init__(self):
-        super().__init__("Crook", "Mafia")
+        super().__init__("Pigeon", "Black Birds")
         self.has_night_action = True 
 
     def execute_night_action(self, game, actor, target, forced=False):
-        #Check for alive Kingpin
-        kingpin_alive = any(p.alive and p.role.name == "Kingpin" for p in game.players.values())
+        turkey_alive = any(p.alive and p.role.name == "Turkey" for p in game.players.values())
         
-        if not kingpin_alive:
+        if not turkey_alive:
             game.night_data['attacked'].append((actor.name, target.name))
-            print(f"[LOG] Kingpin is dead. Crook ({actor.name}) took over order execution on {target.name}")
+            print(f"[LOG] Turkey is dead. Pigeon ({actor.name}) took over execution on {target.name}")
             return True
         else:
-            print(f"[LOG] Crook ({actor.name}) stands down; Kingpin is handling the execution tonight.")
+            print(f"[LOG] Pigeon ({actor.name}) stands down; Turkey is handling the execution tonight.")
             return False
 
 class Janitor(Role):
     def __init__(self, total_players):
-        super().__init__("Janitor", "Mafia")
+        super().__init__("Vulture", "Black Birds")
         if total_players < 10:
             self.charges = 2
         elif total_players < 15:
@@ -176,13 +170,13 @@ class Janitor(Role):
             self.charges = 4
 
     def execute_night_action(self, game, actor, target):
-        mafia_killers = [p for p in game.players.values() if p.alive and p.role.name in ["Kingpin", "Crook"]]
+        blackbird_killers = [p for p in game.players.values() if p.alive and p.role.name in ["Turkey", "Pigeon"]]
 
-        if len(mafia_killers) > 0:
+        if len(blackbird_killers) > 0:
             if self.charges > 0:
                 game.night_data['cleaned'].append(target.name)
                 self.charges -= 1
-                print(f"[LOG] Janitor cleaned {target.name}")
+                print(f"[LOG] Vulture cleaned {target.name}")
                 return True
         else:
             game.night_data['attacked'].append((actor.name, target.name))
@@ -191,7 +185,7 @@ class Janitor(Role):
 
 class Scout(Role):
     def __init__(self, total_players):
-        super().__init__("Scout", "Mafia")
+        super().__init__("Hawk", "Black Birds")
         if total_players < 10:
             self.charges = 2
         elif total_players < 15:
@@ -200,108 +194,103 @@ class Scout(Role):
             self.charges = 4
 
     def execute_night_action(self, game, actor, target, forced=False):
-        mafia_actives = [p for p in game.players.values() if p.alive and p.role.name in ["Kingpin", "Crook", "Janitor"]]
+        blackbird_actives = [p for p in game.players.values() if p.alive and p.role.name in ["Turkey", "Pigeon", "Vulture"]]
         
-        if len(mafia_actives) > 0:
+        if len(blackbird_actives) > 0:
             if self.charges > 0:
                 if not forced:
                     self.charges -= 1
-                    return f"Scout report: {target.name} is {target.role.name}."
+                    return f"Hawk report: {target.name} is {target.role.name}."
                 else:
-                    return f"Scout report: {target.name} is {target.role.name}."
+                    return f"Hawk report: {target.name} is {target.role.name}."
         else:
             game.night_data['attacked'].append((actor.name, target.name))
         return None
     
 class Blackmailer(Role):
     def __init__(self):
-        super().__init__("Blackmailer", "Mafia")
+        super().__init__("Crow", "Black Birds")
 
     def execute_night_action(self, game, actor, target, forced=False):
-        mafia_actives = [p for p in game.players.values() if p.alive and p.role.name in ["Kingpin", "Crook", "Janitor", "Scout"]]
+        blackbird_actives = [p for p in game.players.values() if p.alive and p.role.name in ["Turkey", "Pigeon", "Vulture", "Hawk"]]
         
-        if len(mafia_actives) > 0:
+        if len(blackbird_actives) > 0:
             if not forced:
                 if target.name == self.last_target:
-                    print(f"[ERROR] Blackmailer cannot target same player two nights in a row.")
+                    print(f"[ERROR] Crow cannot target same player two nights in a row.")
                     return False
             else:
-                print(f"[LOG] Blackmailer was forced onto {target.name}. Restriction bypassed!")
+                print(f"[LOG] Crow was forced onto {target.name}. Restriction bypassed!")
             
-            #Apply the blackmailing effect
             game.night_data['blackmailed'].append(target.name)
-            
-            #Remember this target for the next night's restriction
             self.last_target = target.name
-            print(f"[LOG] Blackmailer successfully silenced {target.name}")
+            print(f"[LOG] Crow successfully silenced {target.name}")
             return True
         else:
-            #If all other active mafia members are dead, the Blackmailer resorts to an attack
             game.night_data['attacked'].append((actor.name, target.name))
-            print(f"[LOG] No active Mafia left. Blackmailer attacked {target.name} instead.")
+            print(f"[LOG] No active Black Birds left. Crow attacked {target.name} instead.")
             return True
     
 # ==========================================
-# NEUTRAL ROLES
+# WILD FEATHERS (NEUTRAL)
 # ==========================================
 
 class Neutral(Role):
     def __init__(self):
-        super().__init__("Neutral", "Neutral")
+        super().__init__("Neutral", "Wild Feathers")
         self.has_night_action = False
 
 class Jester(Role):
     def __init__(self):
-        super().__init__("Jester", "Neutral")
+        super().__init__("Parrot", "Wild Feathers")
         self.has_night_action = False
 
 class Executioner(Role):
     def __init__(self):
-        super().__init__("Executioner", "Neutral")
+        super().__init__("Seagull", "Wild Feathers")
         self.has_night_action = True
         
     def execute_night_action(self, game, actor, target, forced=False):
         if game.night_count == 1:
             self.target_name = target.name
-            self.has_night_action = False #Deactivated after setup night
+            self.has_night_action = False
 
-            print(f"[LOG] Executioner target successfully locked onto: {self.target_name}")
+            print(f"[LOG] Seagull target locked onto: {self.target_name}")
             return f"Your target is {self.target_name}."
         return None
             
 class Lawyer(Role):
     def __init__(self):
-        super().__init__("Lawyer", "Neutral")
+        super().__init__("Leagle", "Wild Feathers")
         self.has_night_action = True
     
     def execute_night_action(self, game, actor, target, forced=False):
         if game.night_count == 1:
             self.client_name = target.name
-            self.has_night_action = False #Deactivated after setup night
+            self.has_night_action = False
 
             client_role = game.players[self.client_name].role
-            if client_role.name == "Lawyer" and client_role.client_name == actor.name:
-                print(f"[LOG] Mutual Lawyer link detected between {actor.name} and {self.client_name}! Goal changed to survival.")
+            if client_role.name == "Leagle" and client_role.client_name == actor.name:
+                print(f"[LOG] Mutual Leagle link detected between {actor.name} and {self.client_name}! Goal changed to survival.")
                 
-            print(f"[LOG] Lawyer client locked onto: {self.client_name}")
+            print(f"[LOG] Leagle client locked onto: {self.client_name}")
             return f"Your client is {self.client_name}."
 
 class Werewolf(Role):
     def __init__(self):
-        super().__init__("Werewolf", "Neutral")
+        super().__init__("Birdwolf", "Wild Feathers")
 
     def execute_night_action(self, game, actor, target, forced=False):
         if game.night_count % 2 == 0:
             game.night_data['attacked'].append((actor.name, target.name))
 
-            #Find next sequential alive player
             player_list = list(game.players.keys())
             start_index = player_list.index(target.name)
 
             for offset in range(1, len(player_list)):
                 next_index = (start_index + offset) % len(player_list)
                 next_player = game.players[player_list[next_index]]
-                if next_player.alive and next_player.role.name != "Werewolf":
+                if next_player.alive and next_player.role.name != "Birdwolf":
                     game.night_data['attacked'].append((actor.name, next_player.name))
                     break
 
@@ -309,24 +298,22 @@ class Werewolf(Role):
                 for visitor_name in game.night_data['visitors'][actor.name]:
                     visitor_player = game.players[visitor_name]
 
-                    if visitor_player.role.name == "Companion":
-                        #Attack companion if visited on even night
+                    if visitor_player.role.name == "Lovebird":
                         game.night_data['attacked'].append((actor.name, visitor_name))
                         comp_index = player_list.index(visitor_name)
                         for offset in range(1, len(player_list)):
                             next_seq_index = (comp_index + offset) % len(player_list)
                             next_seq_player = game.players[player_list[next_seq_index]]
                             
-                            #Make sure they are alive, and that the Werewolf doesn't target itself
-                            if next_seq_player.alive and next_seq_player.role.name != "Werewolf":
+                            if next_seq_player.alive and next_seq_player.role.name != "Birdwolf":
                                 game.night_data['attacked'].append((actor.name, next_seq_player.name))
-                                print(f"[LOG] Werewolf mauled Companion ({visitor_name}) and next sequential alive player ({next_seq_player.name})")
+                                print(f"[LOG] Birdwolf mauled Lovebird ({visitor_name}) and next sequential alive player ({next_seq_player.name})")
                                 break
         return True
 
 class SerialKiller(Role):
     def __init__(self):
-        super().__init__("Serial Killer", "Neutral")
+        super().__init__("Pelican", "Wild Feathers")
 
     def execute_night_action(self, game, actor, target):
         game.night_data['attacked'].append((actor.name, target.name))
@@ -334,7 +321,7 @@ class SerialKiller(Role):
 
 class Arsonist(Role):
     def __init__(self):
-        super().__init__("Arsonist", "Neutral")
+        super().__init__("Phoenix", "Wild Feathers")
 
     def execute_night_action(self, game, actor, target):
         if target.name not in game.night_data['doused']:
@@ -343,8 +330,7 @@ class Arsonist(Role):
 
 class Pillager(Role):
     def __init__(self):
-        #Starts on Villager team, Sheriff sees as innocent
-        super().__init__("Pillager", "Villager")
+        super().__init__("Goose", "The Flock")
         self.has_night_action = True 
         self.can_execute_stolen_action_tonight = True
 
@@ -353,48 +339,48 @@ class Pillager(Role):
             return False
 
         if not target.alive:
-            #Check if the ONLY alive players are on the Villager team
-            only_villagers_left = all(
-                p.role.team == "Villager" 
+            only_flock_left = all(
+                p.role.team == "The Flock" 
                 for p in game.players.values() if p.alive and p != actor
             )
             
             stolen_role = target.role
             
-            #If only Villagers are alive, force a non-Villager pick
-            if only_villagers_left and stolen_role.team == "Villager":
-                print(f"[ERROR] Only Villagers are alive! Pillager must choose a Mafia or Neutral role.")
-                return False # Reject selection, forcing a repick
+            if only_flock_left and stolen_role.team == "The Flock":
+                print(f"[ERROR] Only Flock birds are alive! Goose must choose a Black Bird or Wild Feathers role.")
+                return False 
 
-            print(f"[LOG] Pillager successfully transforming into {stolen_role.name}")
-            original_identity = "Pillager"
-            
-            #Perform the dynamic class swap
+            print(f"[LOG] Goose successfully transforming into {stolen_role.name}")
+            original_identity = "Goose"
+            #Bug fix: this flag lives on the OLD (Pillager) __dict__, which is
+            #about to be entirely replaced by the stolen role's __dict__ below.
+            #Reading it AFTER the swap raised AttributeError every single time
+            #a Pillager transformed, since the stolen role never has this
+            #attribute -- crashing that night's resolution outright. Capture
+            #it before the swap instead.
+            should_execute_stolen_action_tonight = self.can_execute_stolen_action_tonight
+
             self.__class__ = stolen_role.__class__
             self.__dict__ = stolen_role.__dict__.copy()
 
             self.was_originally = original_identity
             
-            #Night 3 stolen action execution
-            if self.can_execute_stolen_action_tonight:
-                #Pull the separate living player target submitted by the client
+            if should_execute_stolen_action_tonight:
                 living_target_name = game.night_choices.get(actor.name, {}).get('secondary_target')
                 
                 if living_target_name and living_target_name in game.players:
                     living_target_obj = game.players[living_target_name]
-                    
-                    #Execute the newly stolen night power on the living target
-                    print(f"[LOG] Pillager morphed into {self.name} and targeted {living_target_name}")
+                    print(f"[LOG] Goose morphed into {self.name} and targeted {living_target_name}")
                     self.execute_night_action(game, actor, living_target_obj, forced)
             else:
-                print(f"[LOG] Pillager transformed but action is suppressed tonight.")
+                print(f"[LOG] Goose transformed but action is suppressed tonight.")
 
             return True
         return False
 
 class Scavenger(Role):
     def __init__(self):
-        super().__init__("Scavenger", "Neutral")
+        super().__init__("Sparrow", "Wild Feathers")
         self.has_night_action = True
         self.stolen_role = None
 
@@ -413,12 +399,12 @@ class Scavenger(Role):
                 stolen_target_obj = game.players[stolen_action_target_name]
                 self.stolen_role.execute_night_action(game, actor, stolen_target_obj, forced)
 
-        if target.role.team == "Villager":
+        if target.role.team == "The Flock":
             original_role = target.role
             game.night_data['scavengered'][target.name] = original_role
             target.role = Villager()
             
-        elif target.role.team == "Mafia":
+        elif target.role.team == "Black Birds":
             original_role = target.role
             game.night_data['scavengered'][target.name] = original_role
             target.role = Pawn()
@@ -429,19 +415,20 @@ class Scavenger(Role):
             target.role = Neutral()
 
         self.stolen_role = original_role
-
         self.last_target = target.name
-        print(f"[LOG] Scavenger stole {target.name}'s {true_role_name} for the next night.")
+        print(f"[LOG] Sparrow stole {target.name}'s {true_role_name} power for next night.")
         return True
         
 # ==========================================
-# CULT
+# THE MINDFLOCK (CULT)
 # ==========================================
 
 class Converted(Role):
-    def __init__(self):
-        super().__init__("Converted", "Neutral")
+    def __init__(self, original_role):
+        super().__init__(original_role.name, "The Mindflock")
         self.has_night_action = False
+        self.is_hooded = True
+        self.original_bird = original_role.name
 
     def execute_night_action(self, game, actor, target):
         if target.name not in game.night_data['converted']:
@@ -450,12 +437,20 @@ class Converted(Role):
 
 class Cult_Leader(Role):
     def __init__(self):
-        super().__init__("Cult Leader", "Neutral")
+        super().__init__("Peacock", "The Mindflock")
         self.has_night_action = True
 
     def execute_night_action(self, game, actor, target, forced=False):
+        if target.role.team in ["Wild Feathers", "The Mindflock"]:
+            print(f"[LOG] Peacock's conversion attempt on {target.name} ({target.role.name}) failed -- immune to conversion.")
+            return False
+
         if target.name not in game.night_data['converted']:
             game.night_data['converted'].append(target.name)
-            print(f"[LOG] {actor.name} converted {target.name}")
+            
+            #Convert target to The Mindflock while keeping their bird species and adding the hood flag
+            target.role = Converted(target.role)
+            print(f"[LOG] Peacock converted {target.name} ({target.role.name}) into The Mindflock!")
             return True
+        return False
         return False
